@@ -3,6 +3,8 @@ name = "inzibat"
 version = "0.1.0"
 edition = "2024"
 description = "A lightweight HTTP mock server for microservices testing and development"
+license = "MIT"
+repository = "https://github.com/lynicis/inzibat-rs"
 
 [dependencies]
 axum = "0.8"
