@@ -7,11 +7,13 @@ use crate::server::server;
 #[derive(Parser)]
 #[command(name = "inzibat")]
 #[command(about = "A lightweight HTTP mock server for microservices testing and development")]
-#[command(long_about = r#"Inzibat (from Turkish, meaning "Military Police") is a small, fully-customizable
+#[command(
+    long_about = r#"Inzibat (from Turkish, meaning "Military Police") is a small, fully-customizable
 mock service intended for use as a lightweight HTTP mock server.
 
 It reads simple configuration files (JSON/TOML/YAML) and serves mock responses,
-allowing teams to simulate downstream services during development and integration testing."#)]
+allowing teams to simulate downstream services during development and integration testing."#
+)]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Commands>,
@@ -128,8 +130,8 @@ fn create_route(
     config_file: Option<&str>,
     is_global: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    use dialoguer::{Input, Select, Confirm};
     use crate::config::model::*;
+    use dialoguer::{Confirm, Input, Select};
 
     let methods = vec!["GET", "POST", "PUT", "PATCH", "DELETE"];
     let route_types = vec!["Mock", "Client (Proxy)"];
@@ -261,7 +263,8 @@ fn create_route(
         _ => unreachable!(),
     };
 
-    let cfg_path = crate::config::config::resolve_config_path_public(is_global, config_file.unwrap_or(""))?;
+    let cfg_path =
+        crate::config::config::resolve_config_path_public(is_global, config_file.unwrap_or(""))?;
     let mut cfg = crate::config::config::read_or_create_config(&cfg_path)?;
     cfg.routes.push(route);
     crate::config::config::write_config(&cfg, &cfg_path)?;
@@ -308,7 +311,10 @@ async fn handle_record(action: RecordAction) -> Result<(), Box<dyn std::error::E
                 return Ok(());
             }
 
-            println!("{:<8} {:<20} {:<8} {:<10} {}", "METHOD", "PATH", "STATUS", "DURATION", "TIMESTAMP");
+            println!(
+                "{:<8} {:<20} {:<8} {:<10} {}",
+                "METHOD", "PATH", "STATUS", "DURATION", "TIMESTAMP"
+            );
             println!("{}", "-".repeat(70));
 
             for entry in &entries {
@@ -323,7 +329,11 @@ async fn handle_record(action: RecordAction) -> Result<(), Box<dyn std::error::E
             }
         }
 
-        RecordAction::Export { addr, output, format } => {
+        RecordAction::Export {
+            addr,
+            output,
+            format,
+        } => {
             let url = format!("http://{}/_inzibat/recorder/session", addr);
             let resp = reqwest::get(&url).await?;
             let session: crate::recorder::model::RecordedSession = resp.json().await?;

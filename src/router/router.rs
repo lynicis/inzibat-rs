@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use axum::Router;
-use axum::routing::{get, post, put, patch, delete};
+use axum::routing::{delete, get, patch, post, put};
 
 use crate::config::model::Cfg;
 use crate::handler::client::ClientHandler;

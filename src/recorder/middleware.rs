@@ -10,11 +10,7 @@ use axum::response::Response;
 use super::model::*;
 use super::store::Store;
 
-pub async fn recorder_middleware(
-    store: Arc<Store>,
-    req: Request,
-    next: Next,
-) -> Response {
+pub async fn recorder_middleware(store: Arc<Store>, req: Request, next: Next) -> Response {
     let path = req.uri().path().to_string();
 
     if path.starts_with("/_inzibat/") {
@@ -58,12 +54,20 @@ pub async fn recorder_middleware(
         request: RecordedRequest {
             method,
             path,
-            headers: if req_headers.is_empty() { None } else { Some(req_headers) },
+            headers: if req_headers.is_empty() {
+                None
+            } else {
+                Some(req_headers)
+            },
             body: req_body,
         },
         response: RecordedResponse {
             status_code: status,
-            headers: if resp_headers.is_empty() { None } else { Some(resp_headers) },
+            headers: if resp_headers.is_empty() {
+                None
+            } else {
+                Some(resp_headers)
+            },
             body: resp_body,
         },
         duration_ms,

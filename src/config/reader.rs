@@ -24,8 +24,8 @@ impl FileFormatReader {
 
 impl ReaderStrategy for FileFormatReader {
     fn read(&self, filename: &str) -> Result<Cfg, ConfigError> {
-        let abs_path = super::path::resolve_absolute_path(filename)
-            .map_err(|e| ConfigError::FileOpen(e))?;
+        let abs_path =
+            super::path::resolve_absolute_path(filename).map_err(|e| ConfigError::FileOpen(e))?;
         let data = fs::read(&abs_path).map_err(|e| ConfigError::FileOpen(e))?;
 
         match self.extension.as_str() {

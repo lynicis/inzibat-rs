@@ -1,4 +1,3 @@
-
 use axum::body::Body;
 use axum::http::StatusCode;
 use axum::response::Response;
@@ -14,7 +13,9 @@ impl EndpointHandler {
         let route = &self.routes[route_index];
         let resp = route.fake_response.as_ref().unwrap();
 
-        let mut builder = Response::builder().status(StatusCode::from_u16(resp.status_code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR));
+        let mut builder = Response::builder().status(
+            StatusCode::from_u16(resp.status_code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+        );
 
         for (key, values) in &resp.headers {
             for value in values {

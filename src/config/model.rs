@@ -1,5 +1,5 @@
-use std::collections::HashMap;
 use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::HashMap;
 
 pub const ENV_CONFIG_FILE: &str = "INZIBAT_CONFIG_FILE";
 pub const DEFAULT_CONFIG_FILE: &str = "inzibat.json";
@@ -77,7 +77,11 @@ pub struct Route {
     #[serde(default, rename = "requestTo", skip_serializing_if = "Option::is_none")]
     pub request_to: Option<RequestTo>,
 
-    #[serde(default, rename = "fakeResponse", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "fakeResponse",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub fake_response: Option<FakeResponse>,
 }
 

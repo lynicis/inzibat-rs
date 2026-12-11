@@ -112,7 +112,8 @@ impl HttpClient {
             }
         }
 
-        Err(last_err.unwrap_or_else(|| HttpClientError("request failed after all retries".to_string())))
+        Err(last_err
+            .unwrap_or_else(|| HttpClientError("request failed after all retries".to_string())))
     }
 
     fn calculate_backoff(&self, attempt: u32) -> Duration {

@@ -6,7 +6,9 @@ use super::error::ConfigError;
 use super::model::HttpBody;
 
 #[allow(dead_code)]
-pub fn load_headers_from_file(file_path: &str) -> Result<HashMap<String, Vec<String>>, ConfigError> {
+pub fn load_headers_from_file(
+    file_path: &str,
+) -> Result<HashMap<String, Vec<String>>, ConfigError> {
     let data = read_file(file_path)?;
     let map: HashMap<String, String> =
         serde_json::from_slice(&data).map_err(|_| ConfigError::Unmarshalling)?;

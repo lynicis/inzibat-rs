@@ -15,7 +15,10 @@ pub struct ConfigReader {
     pub filepath: String,
 }
 
-pub fn resolve_config_path(is_global: bool, explicit_path: &str) -> Result<(String, String), ConfigError> {
+pub fn resolve_config_path(
+    is_global: bool,
+    explicit_path: &str,
+) -> Result<(String, String), ConfigError> {
     if !explicit_path.is_empty() {
         let ext = Path::new(explicit_path)
             .extension()
@@ -30,8 +33,8 @@ pub fn resolve_config_path(is_global: bool, explicit_path: &str) -> Result<(Stri
         return Ok((path, ".json".to_string()));
     }
 
-    let config_file = std::env::var(ENV_CONFIG_FILE)
-        .unwrap_or_else(|_| DEFAULT_CONFIG_FILE.to_string());
+    let config_file =
+        std::env::var(ENV_CONFIG_FILE).unwrap_or_else(|_| DEFAULT_CONFIG_FILE.to_string());
 
     let ext = Path::new(&config_file)
         .extension()
@@ -44,7 +47,10 @@ pub fn resolve_config_path(is_global: bool, explicit_path: &str) -> Result<(Stri
     Ok((full_path.to_string_lossy().to_string(), ext))
 }
 
-pub fn resolve_config_path_public(is_global: bool, explicit_path: &str) -> Result<String, ConfigError> {
+pub fn resolve_config_path_public(
+    is_global: bool,
+    explicit_path: &str,
+) -> Result<String, ConfigError> {
     let (path, _) = resolve_config_path(is_global, explicit_path)?;
     Ok(path)
 }
@@ -131,11 +137,10 @@ pub fn write_config(cfg: &Cfg, file_path: &str) -> Result<(), ConfigError> {
         cfg.schema = Some(DEFAULT_SCHEMA_URL.to_string());
     }
 
-    let abs_path = resolve_absolute_path(file_path)
-        .map_err(|e| ConfigError::Write(e.to_string()))?;
+    let abs_path =
+        resolve_absolute_path(file_path).map_err(|e| ConfigError::Write(e.to_string()))?;
 
-    let json = serde_json::to_string_pretty(&cfg)
-        .map_err(|e| ConfigError::Write(e.to_string()))?;
+    let json = serde_json::to_string_pretty(&cfg).map_err(|e| ConfigError::Write(e.to_string()))?;
 
     fs::write(&abs_path, json).map_err(|e| ConfigError::Write(e.to_string()))?;
 

@@ -45,10 +45,7 @@ fn load_config(
     Ok(cfg)
 }
 
-fn seed_circuit_breakers(
-    cfg: &Cfg,
-    store: &CircuitBreakerStore,
-) -> HashMap<usize, String> {
+fn seed_circuit_breakers(cfg: &Cfg, store: &CircuitBreakerStore) -> HashMap<usize, String> {
     let mut route_keys = HashMap::new();
 
     for (idx, route) in cfg.routes.iter().enumerate() {
@@ -56,11 +53,8 @@ fn seed_circuit_breakers(
             if let Some(ref cb_cfg) = req_to.circuit_breaker {
                 if cb_cfg.enabled.unwrap_or(false) {
                     let route_key = circuit_breaker::build_route_key(route);
-                    let merged = crate::config::model::merge_circuit_breaker(
-                        None,
-                        Some(cb_cfg),
-                    )
-                    .unwrap();
+                    let merged =
+                        crate::config::model::merge_circuit_breaker(None, Some(cb_cfg)).unwrap();
                     store.seed(&route_key, merged);
                     route_keys.insert(idx, route_key);
                 }
@@ -71,10 +65,7 @@ fn seed_circuit_breakers(
     route_keys
 }
 
-fn setup_server(
-    cfg: &Cfg,
-    record_enabled: bool,
-) -> Result<Router, Box<dyn std::error::Error>> {
+fn setup_server(cfg: &Cfg, record_enabled: bool) -> Result<Router, Box<dyn std::error::Error>> {
     let endpoint_handler = Arc::new(EndpointHandler {
         routes: cfg.routes.clone(),
     });
@@ -116,10 +107,7 @@ fn setup_server(
     Ok(app)
 }
 
-async fn run_server(
-    app: Router,
-    cfg: &Cfg,
-) -> Result<(), Box<dyn std::error::Error>> {
+async fn run_server(app: Router, cfg: &Cfg) -> Result<(), Box<dyn std::error::Error>> {
     let addr = cfg.server_addr();
     let listener = TcpListener::bind(&addr).await?;
 
@@ -134,7 +122,9 @@ async fn run_server(
 
 async fn shutdown_signal() {
     let ctrl_c = async {
-        signal::ctrl_c().await.expect("failed to install Ctrl+C handler");
+        signal::ctrl_c()
+            .await
+            .expect("failed to install Ctrl+C handler");
     };
 
     #[cfg(unix)]
