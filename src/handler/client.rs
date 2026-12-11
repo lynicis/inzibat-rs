@@ -23,13 +23,13 @@ impl ClientHandler {
         let route_key = self.circuit_breaker_route_keys.get(&route_index);
         let has_cb = route_key.is_some();
 
-        if let Some(key) = route_key {
-            if !self.circuit_breaker_store.allow(key) {
-                return Response::builder()
-                    .status(StatusCode::SERVICE_UNAVAILABLE)
-                    .body(Body::from("circuit breaker is open"))
-                    .unwrap();
-            }
+        if let Some(key) = route_key
+            && !self.circuit_breaker_store.allow(key)
+        {
+            return Response::builder()
+                .status(StatusCode::SERVICE_UNAVAILABLE)
+                .body(Body::from("circuit breaker is open"))
+                .unwrap();
         }
 
         let parsed_url = match request_to.parsed_url() {
@@ -109,4 +109,72 @@ fn resolve_body(incoming: &[u8], request_to: &crate::config::model::RequestTo) -
     }
 
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::model::RequestTo;
+    use std::collections::HashMap;
+
+    fn make_request_to(pass_body: bool, body: Option<crate::config::model::HttpBody>) -> RequestTo {
+        RequestTo {
+            method: "POST".into(),
+            headers: HashMap::new(),
+            body,
+            host: "http://localhost".into(),
+            path: "/api".into(),
+            pass_with_request_body: pass_body,
+            pass_with_request_headers: false,
+            in_error_return_500: false,
+            circuit_breaker: None,
+        }
+    }
+
+    #[test]
+    fn test_resolve_body_pass_through() {
+        let req_to = make_request_to(true, None);
+        let incoming = b"hello world";
+        let result = resolve_body(incoming, &req_to);
+        assert_eq!(result, Some(b"hello world".to_vec()));
+    }
+
+    #[test]
+    fn test_resolve_body_pass_through_empty_incoming() {
+        let mut body = HashMap::new();
+        body.insert("key".into(), serde_json::json!("value"));
+        let req_to = make_request_to(true, Some(body));
+        let incoming = b"";
+        let result = resolve_body(incoming, &req_to);
+        assert!(result.is_some());
+    }
+
+    #[test]
+    fn test_resolve_body_configured() {
+        let mut body = HashMap::new();
+        body.insert("key".into(), serde_json::json!("value"));
+        let req_to = make_request_to(false, Some(body));
+        let result = resolve_body(b"", &req_to);
+        assert!(result.is_some());
+        let parsed: serde_json::Value = serde_json::from_slice(&result.unwrap()).unwrap();
+        assert_eq!(parsed["key"], "value");
+    }
+
+    #[test]
+    fn test_resolve_body_none() {
+        let req_to = make_request_to(false, None);
+        let result = resolve_body(b"", &req_to);
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn test_resolve_body_pass_through_not_enabled() {
+        let mut body = HashMap::new();
+        body.insert("configured".into(), serde_json::json!(true));
+        let req_to = make_request_to(false, Some(body));
+        let incoming = b"should be ignored";
+        let result = resolve_body(incoming, &req_to);
+        let parsed: serde_json::Value = serde_json::from_slice(&result.unwrap()).unwrap();
+        assert_eq!(parsed["configured"], true);
+    }
 }

@@ -99,3 +99,137 @@ fn capture_header_map(headers: &axum::http::HeaderMap) -> HashMap<String, Vec<St
     }
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_capture_body_empty() {
+        assert!(capture_body(&[]).is_none());
+    }
+
+    #[test]
+    fn test_capture_body_json_object() {
+        let body = br#"{"key": "value"}"#;
+        let result = capture_body(body);
+        assert!(result.is_some());
+        assert_eq!(result.unwrap()["key"], "value");
+    }
+
+    #[test]
+    fn test_capture_body_json_array() {
+        let body = br#"[1, 2, 3]"#;
+        let result = capture_body(body);
+        assert!(result.is_some());
+        assert!(result.unwrap().is_array());
+    }
+
+    #[test]
+    fn test_capture_body_text() {
+        let body = b"hello world";
+        let result = capture_body(body);
+        assert!(result.is_some());
+        assert_eq!(result.unwrap(), "hello world");
+    }
+
+    #[test]
+    fn test_capture_body_json_string() {
+        let body = br#""just a string""#;
+        let result = capture_body(body);
+        assert!(result.is_some());
+        assert_eq!(result.unwrap(), "just a string");
+    }
+
+    #[test]
+    fn test_capture_header_map_empty() {
+        let headers = axum::http::HeaderMap::new();
+        let result = capture_header_map(&headers);
+        assert!(result.is_empty());
+    }
+
+    #[test]
+    fn test_capture_header_map_single() {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert("x-custom", "value".parse().unwrap());
+        let result = capture_header_map(&headers);
+        assert_eq!(result.get("x-custom").unwrap(), &vec!["value".to_string()]);
+    }
+
+    #[test]
+    fn test_capture_header_map_multiple_values() {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.append("x-custom", "value1".parse().unwrap());
+        headers.append("x-custom", "value2".parse().unwrap());
+        let result = capture_header_map(&headers);
+        assert_eq!(
+            result.get("x-custom").unwrap(),
+            &vec!["value1".to_string(), "value2".to_string()]
+        );
+    }
+
+    #[test]
+    fn test_capture_header_map_multiple_headers() {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert("x-first", "a".parse().unwrap());
+        headers.insert("x-second", "b".parse().unwrap());
+        let result = capture_header_map(&headers);
+        assert_eq!(result.len(), 2);
+        assert!(result.contains_key("x-first"));
+        assert!(result.contains_key("x-second"));
+    }
+
+    #[tokio::test]
+    async fn test_recorder_middleware_records_request() {
+        use axum::Router;
+        use axum::routing::get;
+        use tower::ServiceExt;
+
+        let store = Arc::new(Store::new(100));
+        let store_clone = store.clone();
+
+        let app = Router::new()
+            .route("/test", get(|| async { "hello" }))
+            .layer(axum::middleware::from_fn(move |req, next| {
+                let store = store_clone.clone();
+                recorder_middleware(store, req, next)
+            }));
+
+        let req = Request::builder().uri("/test").body(Body::empty()).unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), axum::http::StatusCode::OK);
+
+        let entries = store.list();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].request.method, "GET");
+        assert_eq!(entries[0].request.path, "/test");
+        assert_eq!(entries[0].response.status_code, 200);
+    }
+
+    #[tokio::test]
+    async fn test_recorder_middleware_skips_inzibat_paths() {
+        use axum::Router;
+        use axum::routing::get;
+        use tower::ServiceExt;
+
+        let store = Arc::new(Store::new(100));
+        let store_clone = store.clone();
+
+        let app = Router::new()
+            .route("/_inzibat/test", get(|| async { "admin" }))
+            .layer(axum::middleware::from_fn(move |req, next| {
+                let store = store_clone.clone();
+                recorder_middleware(store, req, next)
+            }));
+
+        let req = Request::builder()
+            .uri("/_inzibat/test")
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), axum::http::StatusCode::OK);
+
+        let entries = store.list();
+        assert_eq!(entries.len(), 0);
+    }
+}

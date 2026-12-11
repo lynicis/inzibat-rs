@@ -172,3 +172,230 @@ pub fn read_or_create_config(config_path: &str) -> Result<Cfg, ConfigError> {
 
     Ok(cfg)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn test_resolve_config_path_explicit() {
+        let (path, ext) = resolve_config_path(false, "/tmp/config.json").unwrap();
+        assert_eq!(path, "/tmp/config.json");
+        assert_eq!(ext, ".json");
+    }
+
+    #[test]
+    fn test_resolve_config_path_explicit_yaml() {
+        let (path, ext) = resolve_config_path(false, "/tmp/config.yaml").unwrap();
+        assert_eq!(path, "/tmp/config.yaml");
+        assert_eq!(ext, ".yaml");
+    }
+
+    #[test]
+    fn test_resolve_config_path_explicit_no_ext() {
+        let (path, ext) = resolve_config_path(false, "/tmp/config").unwrap();
+        assert_eq!(path, "/tmp/config");
+        assert_eq!(ext, ".json");
+    }
+
+    #[test]
+    fn test_resolve_config_path_default() {
+        // SAFETY: test-only, no other threads access this env var
+        unsafe { std::env::remove_var("INZIBAT_CONFIG_FILE") };
+        let (path, ext) = resolve_config_path(false, "").unwrap();
+        // Path should end with the default config file name
+        assert!(path.contains("inzibat.json") || path.contains("inzibat"));
+        assert_eq!(ext, ".json");
+    }
+
+    #[test]
+    fn test_resolve_config_path_env_var() {
+        // SAFETY: test-only, no other threads access this env var
+        unsafe { std::env::set_var("INZIBAT_CONFIG_FILE", "custom.yaml") };
+        let (path, ext) = resolve_config_path(false, "").unwrap();
+        assert!(path.ends_with("custom.yaml"));
+        assert_eq!(ext, ".yaml");
+        unsafe { std::env::remove_var("INZIBAT_CONFIG_FILE") };
+    }
+
+    #[test]
+    fn test_resolve_config_path_global() {
+        let (path, ext) = resolve_config_path(true, "").unwrap();
+        assert!(path.contains(".inzibat.config.json"));
+        assert_eq!(ext, ".json");
+    }
+
+    #[test]
+    fn test_resolve_config_path_public() {
+        let path = resolve_config_path_public(false, "/tmp/test.json").unwrap();
+        assert_eq!(path, "/tmp/test.json");
+    }
+
+    #[test]
+    fn test_new_loader_json() {
+        let loader = new_loader(false, "/tmp/test.json").unwrap();
+        assert_eq!(loader.filepath, "/tmp/test.json");
+    }
+
+    #[test]
+    fn test_new_loader_yaml() {
+        let loader = new_loader(false, "/tmp/test.yaml").unwrap();
+        assert_eq!(loader.filepath, "/tmp/test.yaml");
+    }
+
+    #[test]
+    fn test_new_loader_toml() {
+        let loader = new_loader(false, "/tmp/test.toml").unwrap();
+        assert_eq!(loader.filepath, "/tmp/test.toml");
+    }
+
+    #[test]
+    fn test_new_loader_unknown_ext() {
+        let result = new_loader(false, "/tmp/test.xml");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_config_reader_read_json() {
+        let mut f = tempfile::NamedTempFile::with_suffix(".json").unwrap();
+        write!(f, r#"{{"serverPort": 9090, "routes": []}}"#).unwrap();
+
+        let loader = new_loader(false, f.path().to_str().unwrap()).unwrap();
+        let cfg = loader.read().unwrap();
+        assert_eq!(cfg.server_port, 9090);
+    }
+
+    #[test]
+    fn test_config_reader_read_with_health_check() {
+        let mut f = tempfile::NamedTempFile::with_suffix(".json").unwrap();
+        write!(
+            f,
+            r#"{{"serverPort": 8080, "routes": [], "healthCheckRoute": true}}"#
+        )
+        .unwrap();
+
+        let loader = new_loader(false, f.path().to_str().unwrap()).unwrap();
+        let cfg = loader.read().unwrap();
+        assert!(
+            cfg.routes
+                .iter()
+                .any(|r| r.method == "GET" && r.path == "/health")
+        );
+    }
+
+    #[test]
+    fn test_config_reader_health_check_not_duplicated() {
+        let mut f = tempfile::NamedTempFile::with_suffix(".json").unwrap();
+        write!(
+            f,
+            r#"{{"serverPort": 8080, "routes": [{{"method": "GET", "path": "/health", "fakeResponse": {{"statusCode": 200, "headers": {{}}}}}}], "healthCheckRoute": true}}"#
+        )
+        .unwrap();
+
+        let loader = new_loader(false, f.path().to_str().unwrap()).unwrap();
+        let cfg = loader.read().unwrap();
+        let health_count = cfg
+            .routes
+            .iter()
+            .filter(|r| r.method == "GET" && r.path == "/health")
+            .count();
+        assert_eq!(health_count, 1);
+    }
+
+    #[test]
+    fn test_normalize_routes_get_with_body_error() {
+        let mut f = tempfile::NamedTempFile::with_suffix(".json").unwrap();
+        write!(
+            f,
+            r#"{{"serverPort": 8080, "routes": [{{"method": "GET", "path": "/test", "requestTo": {{"host": "http://localhost", "path": "/api", "body": {{"key": "val"}}}}}}]}}"#
+        )
+        .unwrap();
+
+        let loader = new_loader(false, f.path().to_str().unwrap()).unwrap();
+        let result = loader.read();
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_normalize_routes_empty_method_defaults_get() {
+        let mut f = tempfile::NamedTempFile::with_suffix(".json").unwrap();
+        write!(
+            f,
+            r#"{{"serverPort": 8080, "routes": [{{"method": "GET", "path": "/test", "requestTo": {{"method": "", "host": "http://localhost", "path": "/api"}}}}]}}"#
+        )
+        .unwrap();
+
+        let loader = new_loader(false, f.path().to_str().unwrap()).unwrap();
+        let cfg = loader.read().unwrap();
+        assert_eq!(cfg.routes[0].request_to.as_ref().unwrap().method, "GET");
+    }
+
+    #[test]
+    fn test_config_reader_merges_circuit_breaker() {
+        let mut f = tempfile::NamedTempFile::with_suffix(".json").unwrap();
+        write!(
+            f,
+            r#"{{
+                "serverPort": 8080,
+                "circuitBreaker": {{"enabled": true, "failureThreshold": 10}},
+                "routes": [{{
+                    "method": "GET",
+                    "path": "/proxy",
+                    "requestTo": {{"host": "http://upstream", "path": "/api", "circuitBreaker": {{"failureThreshold": 3}}}}
+                }}]
+            }}"#
+        )
+        .unwrap();
+
+        let loader = new_loader(false, f.path().to_str().unwrap()).unwrap();
+        let cfg = loader.read().unwrap();
+        let cb = cfg.routes[0]
+            .request_to
+            .as_ref()
+            .unwrap()
+            .circuit_breaker
+            .as_ref()
+            .unwrap();
+        assert_eq!(cb.failure_threshold, Some(3));
+        assert_eq!(cb.enabled, Some(true));
+    }
+
+    #[test]
+    fn test_write_config() {
+        let f = tempfile::NamedTempFile::with_suffix(".json").unwrap();
+        let cfg = default_cfg();
+        write_config(&cfg, f.path().to_str().unwrap()).unwrap();
+
+        let content = std::fs::read_to_string(f.path()).unwrap();
+        assert!(content.contains("\"$schema\""));
+        assert!(content.contains("\"serverPort\": 8080"));
+    }
+
+    #[test]
+    fn test_default_cfg() {
+        let cfg = default_cfg();
+        assert_eq!(cfg.server_port, 8080);
+        assert!(cfg.routes.is_empty());
+        assert!(!cfg.health_check_route);
+        assert!(cfg.circuit_breaker.is_none());
+        assert!(cfg.schema.is_some());
+    }
+
+    #[test]
+    fn test_read_or_create_config_nonexistent() {
+        let cfg = read_or_create_config("/tmp/inzibat_test_nonexistent_99999.json").unwrap();
+        assert_eq!(cfg.server_port, 8080);
+        assert!(cfg.schema.is_some());
+    }
+
+    #[test]
+    fn test_read_or_create_config_existing() {
+        let mut f = tempfile::NamedTempFile::with_suffix(".json").unwrap();
+        write!(f, r#"{{"serverPort": 7070, "routes": []}}"#).unwrap();
+
+        let cfg = read_or_create_config(f.path().to_str().unwrap()).unwrap();
+        assert_eq!(cfg.server_port, 7070);
+        assert!(cfg.schema.is_some());
+    }
+}

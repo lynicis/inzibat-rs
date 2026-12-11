@@ -49,16 +49,14 @@ fn seed_circuit_breakers(cfg: &Cfg, store: &CircuitBreakerStore) -> HashMap<usiz
     let mut route_keys = HashMap::new();
 
     for (idx, route) in cfg.routes.iter().enumerate() {
-        if let Some(ref req_to) = route.request_to {
-            if let Some(ref cb_cfg) = req_to.circuit_breaker {
-                if cb_cfg.enabled.unwrap_or(false) {
-                    let route_key = circuit_breaker::build_route_key(route);
-                    let merged =
-                        crate::config::model::merge_circuit_breaker(None, Some(cb_cfg)).unwrap();
-                    store.seed(&route_key, merged);
-                    route_keys.insert(idx, route_key);
-                }
-            }
+        if let Some(ref req_to) = route.request_to
+            && let Some(ref cb_cfg) = req_to.circuit_breaker
+            && cb_cfg.enabled.unwrap_or(false)
+        {
+            let route_key = circuit_breaker::build_route_key(route);
+            let merged = crate::config::model::merge_circuit_breaker(None, Some(cb_cfg)).unwrap();
+            store.seed(&route_key, merged);
+            route_keys.insert(idx, route_key);
         }
     }
 
@@ -144,4 +142,190 @@ async fn shutdown_signal() {
     }
 
     info!("Shutdown signal received, starting graceful shutdown");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::model::*;
+    use std::collections::HashMap;
+
+    fn make_proxy_route_with_cb(enabled: bool) -> Route {
+        Route {
+            method: "GET".into(),
+            path: "/proxy".into(),
+            request_to: Some(RequestTo {
+                method: "GET".into(),
+                headers: HashMap::new(),
+                body: None,
+                host: "http://upstream".into(),
+                path: "/api".into(),
+                pass_with_request_body: false,
+                pass_with_request_headers: false,
+                in_error_return_500: false,
+                circuit_breaker: Some(CircuitBreakerConfig {
+                    enabled: Some(enabled),
+                    failure_threshold: Some(3),
+                    minimum_requests: Some(5),
+                    open_timeout_ms: Some(10000),
+                    half_open_max_requests: Some(1),
+                    success_threshold: Some(1),
+                }),
+            }),
+            fake_response: None,
+        }
+    }
+
+    #[test]
+    fn test_seed_circuit_breakers_enabled() {
+        let cfg = Cfg {
+            schema: None,
+            server_port: 8080,
+            routes: vec![make_proxy_route_with_cb(true)],
+            health_check_route: false,
+            circuit_breaker: None,
+        };
+
+        let store = CircuitBreakerStore::new();
+        let keys = seed_circuit_breakers(&cfg, &store);
+
+        assert_eq!(keys.len(), 1);
+        assert!(keys.contains_key(&0));
+        assert_eq!(
+            store.state(keys.get(&0).unwrap()),
+            Some(circuit_breaker::CircuitBreakerState::Closed)
+        );
+    }
+
+    #[test]
+    fn test_seed_circuit_breakers_disabled() {
+        let cfg = Cfg {
+            schema: None,
+            server_port: 8080,
+            routes: vec![make_proxy_route_with_cb(false)],
+            health_check_route: false,
+            circuit_breaker: None,
+        };
+
+        let store = CircuitBreakerStore::new();
+        let keys = seed_circuit_breakers(&cfg, &store);
+
+        assert!(keys.is_empty());
+    }
+
+    #[test]
+    fn test_seed_circuit_breakers_mock_route_ignored() {
+        let cfg = Cfg {
+            schema: None,
+            server_port: 8080,
+            routes: vec![Route {
+                method: "GET".into(),
+                path: "/mock".into(),
+                request_to: None,
+                fake_response: Some(FakeResponse {
+                    status_code: 200,
+                    headers: HashMap::new(),
+                    body: None,
+                    body_string: None,
+                }),
+            }],
+            health_check_route: false,
+            circuit_breaker: None,
+        };
+
+        let store = CircuitBreakerStore::new();
+        let keys = seed_circuit_breakers(&cfg, &store);
+
+        assert!(keys.is_empty());
+    }
+
+    #[test]
+    fn test_seed_circuit_breakers_no_cb_config() {
+        let cfg = Cfg {
+            schema: None,
+            server_port: 8080,
+            routes: vec![Route {
+                method: "GET".into(),
+                path: "/proxy".into(),
+                request_to: Some(RequestTo {
+                    method: "GET".into(),
+                    headers: HashMap::new(),
+                    body: None,
+                    host: "http://upstream".into(),
+                    path: "/api".into(),
+                    pass_with_request_body: false,
+                    pass_with_request_headers: false,
+                    in_error_return_500: false,
+                    circuit_breaker: None,
+                }),
+                fake_response: None,
+            }],
+            health_check_route: false,
+            circuit_breaker: None,
+        };
+
+        let store = CircuitBreakerStore::new();
+        let keys = seed_circuit_breakers(&cfg, &store);
+
+        assert!(keys.is_empty());
+    }
+
+    #[test]
+    fn test_seed_circuit_breakers_multiple_routes() {
+        let cfg = Cfg {
+            schema: None,
+            server_port: 8080,
+            routes: vec![
+                make_proxy_route_with_cb(true),
+                make_proxy_route_with_cb(false),
+                Route {
+                    method: "POST".into(),
+                    path: "/mock".into(),
+                    request_to: None,
+                    fake_response: Some(FakeResponse {
+                        status_code: 200,
+                        headers: HashMap::new(),
+                        body: None,
+                        body_string: None,
+                    }),
+                },
+            ],
+            health_check_route: false,
+            circuit_breaker: None,
+        };
+
+        let store = CircuitBreakerStore::new();
+        let keys = seed_circuit_breakers(&cfg, &store);
+
+        assert_eq!(keys.len(), 1);
+        assert!(keys.contains_key(&0));
+    }
+
+    #[test]
+    fn test_setup_server_no_record() {
+        let cfg = Cfg {
+            schema: None,
+            server_port: 8080,
+            routes: vec![],
+            health_check_route: false,
+            circuit_breaker: None,
+        };
+
+        let result = setup_server(&cfg, false);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_setup_server_with_record() {
+        let cfg = Cfg {
+            schema: None,
+            server_port: 8080,
+            routes: vec![],
+            health_check_route: false,
+            circuit_breaker: None,
+        };
+
+        let result = setup_server(&cfg, true);
+        assert!(result.is_ok());
+    }
 }

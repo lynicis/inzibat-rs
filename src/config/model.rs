@@ -228,3 +228,239 @@ pub struct FakeResponse {
 
     pub status_code: u16,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn minimal_cfg() -> Cfg {
+        Cfg {
+            schema: None,
+            server_port: 8080,
+            routes: vec![],
+            health_check_route: false,
+            circuit_breaker: None,
+        }
+    }
+
+    #[test]
+    fn test_server_addr() {
+        let cfg = minimal_cfg();
+        assert_eq!(cfg.server_addr(), "0.0.0.0:8080");
+    }
+
+    #[test]
+    fn test_server_addr_custom_port() {
+        let mut cfg = minimal_cfg();
+        cfg.server_port = 3000;
+        assert_eq!(cfg.server_addr(), "0.0.0.0:3000");
+    }
+
+    #[test]
+    fn test_parsed_url_valid_http() {
+        let req = RequestTo {
+            method: "GET".into(),
+            headers: HashMap::new(),
+            body: None,
+            host: "http://localhost:8081".into(),
+            path: "/api/users".into(),
+            pass_with_request_body: false,
+            pass_with_request_headers: false,
+            in_error_return_500: false,
+            circuit_breaker: None,
+        };
+        assert_eq!(req.parsed_url().unwrap(), "http://localhost:8081/api/users");
+    }
+
+    #[test]
+    fn test_parsed_url_valid_https() {
+        let req = RequestTo {
+            method: "GET".into(),
+            headers: HashMap::new(),
+            body: None,
+            host: "https://api.example.com".into(),
+            path: "/v1/data".into(),
+            pass_with_request_body: false,
+            pass_with_request_headers: false,
+            in_error_return_500: false,
+            circuit_breaker: None,
+        };
+        assert_eq!(req.parsed_url().unwrap(), "https://api.example.com/v1/data");
+    }
+
+    #[test]
+    fn test_parsed_url_invalid() {
+        let req = RequestTo {
+            method: "GET".into(),
+            headers: HashMap::new(),
+            body: None,
+            host: "localhost:8081".into(),
+            path: "/api".into(),
+            pass_with_request_body: false,
+            pass_with_request_headers: false,
+            in_error_return_500: false,
+            circuit_breaker: None,
+        };
+        assert!(req.parsed_url().is_err());
+    }
+
+    #[test]
+    fn test_merge_circuit_breaker_both_none() {
+        assert!(merge_circuit_breaker(None, None).is_none());
+    }
+
+    #[test]
+    fn test_merge_circuit_breaker_base_only() {
+        let base = CircuitBreakerConfig {
+            enabled: Some(true),
+            failure_threshold: Some(10),
+            minimum_requests: None,
+            open_timeout_ms: None,
+            half_open_max_requests: None,
+            success_threshold: None,
+        };
+        let merged = merge_circuit_breaker(Some(&base), None).unwrap();
+        assert_eq!(merged.enabled, Some(true));
+        assert_eq!(merged.failure_threshold, Some(10));
+        assert_eq!(merged.minimum_requests, Some(10));
+        assert_eq!(merged.open_timeout_ms, Some(30000));
+    }
+
+    #[test]
+    fn test_merge_circuit_breaker_override_only() {
+        let over = CircuitBreakerConfig {
+            enabled: Some(true),
+            failure_threshold: Some(3),
+            minimum_requests: Some(5),
+            open_timeout_ms: Some(10000),
+            half_open_max_requests: Some(1),
+            success_threshold: Some(1),
+        };
+        let merged = merge_circuit_breaker(None, Some(&over)).unwrap();
+        assert_eq!(merged.enabled, Some(true));
+        assert_eq!(merged.failure_threshold, Some(3));
+        assert_eq!(merged.minimum_requests, Some(5));
+        assert_eq!(merged.open_timeout_ms, Some(10000));
+        assert_eq!(merged.half_open_max_requests, Some(1));
+        assert_eq!(merged.success_threshold, Some(1));
+    }
+
+    #[test]
+    fn test_merge_circuit_breaker_override_wins() {
+        let base = CircuitBreakerConfig {
+            enabled: Some(false),
+            failure_threshold: Some(10),
+            minimum_requests: Some(20),
+            open_timeout_ms: None,
+            half_open_max_requests: None,
+            success_threshold: None,
+        };
+        let over = CircuitBreakerConfig {
+            enabled: Some(true),
+            failure_threshold: Some(3),
+            minimum_requests: None,
+            open_timeout_ms: None,
+            half_open_max_requests: None,
+            success_threshold: None,
+        };
+        let merged = merge_circuit_breaker(Some(&base), Some(&over)).unwrap();
+        assert_eq!(merged.enabled, Some(true));
+        assert_eq!(merged.failure_threshold, Some(3));
+        assert_eq!(merged.minimum_requests, Some(20));
+    }
+
+    #[test]
+    fn test_circuit_breaker_defaults() {
+        let d = CircuitBreakerConfig::defaults();
+        assert_eq!(d.enabled, Some(false));
+        assert_eq!(d.failure_threshold, Some(5));
+        assert_eq!(d.minimum_requests, Some(10));
+        assert_eq!(d.open_timeout_ms, Some(30000));
+        assert_eq!(d.half_open_max_requests, Some(2));
+        assert_eq!(d.success_threshold, Some(2));
+    }
+
+    #[test]
+    fn test_default_header_map_is_empty() {
+        assert!(default_header_map().is_empty());
+    }
+
+    #[test]
+    fn test_header_map_deserialize_single_string() {
+        let route_json = r#"{"method":"GET","path":"/test","requestTo":{"host":"http://localhost","path":"/api","headers":{"X-Custom":"value"}}}"#;
+        let route: Route = serde_json::from_str(route_json).unwrap();
+        let headers = &route.request_to.unwrap().headers;
+        assert_eq!(headers.get("X-Custom").unwrap(), &vec!["value".to_string()]);
+    }
+
+    #[test]
+    fn test_header_map_deserialize_array() {
+        let route_json = r#"{"method":"GET","path":"/test","requestTo":{"host":"http://localhost","path":"/api","headers":{"X-Custom":["v1","v2"]}}}"#;
+        let route: Route = serde_json::from_str(route_json).unwrap();
+        let headers = &route.request_to.unwrap().headers;
+        assert_eq!(
+            headers.get("X-Custom").unwrap(),
+            &vec!["v1".to_string(), "v2".to_string()]
+        );
+    }
+
+    #[test]
+    fn test_cfg_serialize_skip_schema() {
+        let cfg = minimal_cfg();
+        let json = serde_json::to_string(&cfg).unwrap();
+        assert!(!json.contains("$schema"));
+    }
+
+    #[test]
+    fn test_cfg_serialize_with_schema() {
+        let mut cfg = minimal_cfg();
+        cfg.schema = Some("https://example.com/schema.json".into());
+        let json = serde_json::to_string(&cfg).unwrap();
+        assert!(json.contains("$schema"));
+    }
+
+    #[test]
+    fn test_cfg_deserialize_minimal() {
+        let json = r#"{"serverPort":3000,"routes":[]}"#;
+        let cfg: Cfg = serde_json::from_str(json).unwrap();
+        assert_eq!(cfg.server_port, 3000);
+        assert!(cfg.routes.is_empty());
+        assert!(!cfg.health_check_route);
+        assert!(cfg.circuit_breaker.is_none());
+    }
+
+    #[test]
+    fn test_route_deserialize_mock() {
+        let json = r#"{"method":"GET","path":"/test","fakeResponse":{"statusCode":200,"headers":{},"body":{"msg":"ok"}}}"#;
+        let route: Route = serde_json::from_str(json).unwrap();
+        assert_eq!(route.method, "GET");
+        assert!(route.fake_response.is_some());
+        assert!(route.request_to.is_none());
+    }
+
+    #[test]
+    fn test_route_deserialize_proxy() {
+        let json = r#"{"method":"POST","path":"/proxy","requestTo":{"host":"http://upstream","path":"/target"}}"#;
+        let route: Route = serde_json::from_str(json).unwrap();
+        assert!(route.request_to.is_some());
+        assert!(route.fake_response.is_none());
+        let req_to = route.request_to.unwrap();
+        assert_eq!(req_to.method, "GET");
+        assert!(!req_to.pass_with_request_body);
+    }
+
+    #[test]
+    fn test_fake_response_body_string() {
+        let json = r#"{"statusCode":200,"headers":{},"bodyString":"hello"}"#;
+        let resp: FakeResponse = serde_json::from_str(json).unwrap();
+        assert_eq!(resp.body_string, Some("hello".into()));
+        assert!(resp.body.is_none());
+    }
+
+    #[test]
+    fn test_constants() {
+        assert_eq!(ENV_CONFIG_FILE, "INZIBAT_CONFIG_FILE");
+        assert_eq!(DEFAULT_CONFIG_FILE, "inzibat.json");
+        assert_eq!(GLOBAL_CONFIG_FILE, ".inzibat.config.json");
+    }
+}

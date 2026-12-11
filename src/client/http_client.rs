@@ -160,3 +160,180 @@ pub fn is_unforwardable_header(name: &str) -> bool {
             | "proxy-authorization"
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_method_get() {
+        assert_eq!(parse_method("GET"), reqwest::Method::GET);
+    }
+
+    #[test]
+    fn test_parse_method_post() {
+        assert_eq!(parse_method("POST"), reqwest::Method::POST);
+    }
+
+    #[test]
+    fn test_parse_method_put() {
+        assert_eq!(parse_method("PUT"), reqwest::Method::PUT);
+    }
+
+    #[test]
+    fn test_parse_method_patch() {
+        assert_eq!(parse_method("PATCH"), reqwest::Method::PATCH);
+    }
+
+    #[test]
+    fn test_parse_method_delete() {
+        assert_eq!(parse_method("DELETE"), reqwest::Method::DELETE);
+    }
+
+    #[test]
+    fn test_parse_method_unknown_defaults_to_get() {
+        assert_eq!(parse_method("OPTIONS"), reqwest::Method::GET);
+        assert_eq!(parse_method("HEAD"), reqwest::Method::GET);
+        assert_eq!(parse_method(""), reqwest::Method::GET);
+    }
+
+    #[test]
+    fn test_is_idempotent_get() {
+        assert!(is_idempotent("GET"));
+    }
+
+    #[test]
+    fn test_is_idempotent_put() {
+        assert!(is_idempotent("PUT"));
+    }
+
+    #[test]
+    fn test_is_idempotent_delete() {
+        assert!(is_idempotent("DELETE"));
+    }
+
+    #[test]
+    fn test_is_idempotent_post_false() {
+        assert!(!is_idempotent("POST"));
+    }
+
+    #[test]
+    fn test_is_idempotent_patch_false() {
+        assert!(!is_idempotent("PATCH"));
+    }
+
+    #[test]
+    fn test_is_unforwardable_header_host() {
+        assert!(is_unforwardable_header("host"));
+        assert!(is_unforwardable_header("Host"));
+        assert!(is_unforwardable_header("HOST"));
+    }
+
+    #[test]
+    fn test_is_unforwardable_header_content_length() {
+        assert!(is_unforwardable_header("content-length"));
+    }
+
+    #[test]
+    fn test_is_unforwardable_header_transfer_encoding() {
+        assert!(is_unforwardable_header("transfer-encoding"));
+    }
+
+    #[test]
+    fn test_is_unforwardable_header_connection() {
+        assert!(is_unforwardable_header("connection"));
+    }
+
+    #[test]
+    fn test_is_unforwardable_header_keep_alive() {
+        assert!(is_unforwardable_header("keep-alive"));
+    }
+
+    #[test]
+    fn test_is_unforwardable_header_upgrade() {
+        assert!(is_unforwardable_header("upgrade"));
+    }
+
+    #[test]
+    fn test_is_unforwardable_header_proxy_connection() {
+        assert!(is_unforwardable_header("proxy-connection"));
+    }
+
+    #[test]
+    fn test_is_unforwardable_header_te() {
+        assert!(is_unforwardable_header("te"));
+    }
+
+    #[test]
+    fn test_is_unforwardable_header_trailer() {
+        assert!(is_unforwardable_header("trailer"));
+    }
+
+    #[test]
+    fn test_is_unforwardable_header_proxy_authorization() {
+        assert!(is_unforwardable_header("proxy-authorization"));
+    }
+
+    #[test]
+    fn test_is_unforwardable_header_custom_allowed() {
+        assert!(!is_unforwardable_header("x-custom-header"));
+        assert!(!is_unforwardable_header("authorization"));
+        assert!(!is_unforwardable_header("content-type"));
+    }
+
+    #[test]
+    fn test_retry_config_default() {
+        let cfg = RetryConfig::default();
+        assert_eq!(cfg.max_retries, 3);
+        assert_eq!(cfg.initial_backoff, Duration::from_millis(100));
+        assert_eq!(cfg.max_backoff, Duration::from_secs(2));
+        assert_eq!(cfg.backoff_multiplier, 2.0);
+    }
+
+    #[test]
+    fn test_http_client_new() {
+        let client = HttpClient::new();
+        assert_eq!(client.retry_config.max_retries, 3);
+    }
+
+    #[test]
+    fn test_calculate_backoff_within_bounds() {
+        let client = HttpClient::new();
+        for _ in 0..100 {
+            let backoff = client.calculate_backoff(0);
+            let ms = backoff.as_millis();
+            assert!((80..=120).contains(&ms), "backoff attempt 0: {}ms", ms);
+        }
+    }
+
+    #[test]
+    fn test_calculate_backoff_increases_with_attempt() {
+        let client = HttpClient::new();
+        let b0 = client.calculate_backoff(0).as_millis();
+        let b2 = client.calculate_backoff(2).as_millis();
+        assert!(b2 > b0);
+    }
+
+    #[test]
+    fn test_calculate_backoff_capped_at_max() {
+        let client = HttpClient::new();
+        let backoff = client.calculate_backoff(20);
+        assert!(backoff.as_millis() <= 2000);
+    }
+
+    #[test]
+    fn test_http_response_struct() {
+        let resp = HttpResponse {
+            status: 200,
+            body: b"hello".to_vec(),
+        };
+        assert_eq!(resp.status, 200);
+        assert_eq!(resp.body, b"hello");
+    }
+
+    #[test]
+    fn test_http_client_error_display() {
+        let err = HttpClientError("connection refused".into());
+        assert_eq!(format!("{}", err), "request failed: connection refused");
+    }
+}

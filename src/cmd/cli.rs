@@ -281,7 +281,7 @@ fn list_routes(
     let loader = crate::config::config::new_loader(is_global, config_file.unwrap_or(""))?;
     let cfg = loader.read()?;
 
-    println!("{:<10} {:<30} {}", "METHOD", "PATH", "TYPE");
+    println!("{:<10} {:<30} TYPE", "METHOD", "PATH");
     println!("{}", "-".repeat(55));
 
     for route in &cfg.routes {
@@ -312,8 +312,8 @@ async fn handle_record(action: RecordAction) -> Result<(), Box<dyn std::error::E
             }
 
             println!(
-                "{:<8} {:<20} {:<8} {:<10} {}",
-                "METHOD", "PATH", "STATUS", "DURATION", "TIMESTAMP"
+                "{:<8} {:<20} {:<8} {:<10} TIMESTAMP",
+                "METHOD", "PATH", "STATUS", "DURATION"
             );
             println!("{}", "-".repeat(70));
 
@@ -374,4 +374,234 @@ async fn handle_record(action: RecordAction) -> Result<(), Box<dyn std::error::E
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn test_cli_parse_no_args() {
+        let cli = Cli::parse_from(["inzibat"]);
+        assert!(cli.command.is_none());
+        assert!(cli.config.is_none());
+        assert!(!cli.global);
+        assert!(!cli.record);
+    }
+
+    #[test]
+    fn test_cli_parse_start() {
+        let cli = Cli::parse_from(["inzibat", "start"]);
+        assert!(matches!(cli.command, Some(Commands::Start)));
+    }
+
+    #[test]
+    fn test_cli_parse_start_alias_s() {
+        let cli = Cli::parse_from(["inzibat", "s"]);
+        assert!(matches!(cli.command, Some(Commands::Start)));
+    }
+
+    #[test]
+    fn test_cli_parse_start_alias_server() {
+        let cli = Cli::parse_from(["inzibat", "server"]);
+        assert!(matches!(cli.command, Some(Commands::Start)));
+    }
+
+    #[test]
+    fn test_cli_parse_list() {
+        let cli = Cli::parse_from(["inzibat", "list"]);
+        assert!(matches!(cli.command, Some(Commands::List { .. })));
+    }
+
+    #[test]
+    fn test_cli_parse_list_alias_ls() {
+        let cli = Cli::parse_from(["inzibat", "ls"]);
+        assert!(matches!(cli.command, Some(Commands::List { .. })));
+    }
+
+    #[test]
+    fn test_cli_parse_create() {
+        let cli = Cli::parse_from(["inzibat", "create"]);
+        assert!(matches!(cli.command, Some(Commands::Create { .. })));
+    }
+
+    #[test]
+    fn test_cli_parse_create_alias_c() {
+        let cli = Cli::parse_from(["inzibat", "c"]);
+        assert!(matches!(cli.command, Some(Commands::Create { .. })));
+    }
+
+    #[test]
+    fn test_cli_parse_record_list() {
+        let cli = Cli::parse_from(["inzibat", "record", "list"]);
+        match cli.command {
+            Some(Commands::Record {
+                action: RecordAction::List { addr },
+            }) => {
+                assert_eq!(addr, "localhost:8080");
+            }
+            _ => panic!("expected Record List"),
+        }
+    }
+
+    #[test]
+    fn test_cli_parse_record_list_custom_addr() {
+        let cli = Cli::parse_from(["inzibat", "record", "list", "--addr", "myhost:3000"]);
+        match cli.command {
+            Some(Commands::Record {
+                action: RecordAction::List { addr },
+            }) => {
+                assert_eq!(addr, "myhost:3000");
+            }
+            _ => panic!("expected Record List"),
+        }
+    }
+
+    #[test]
+    fn test_cli_parse_record_export() {
+        let cli = Cli::parse_from(["inzibat", "record", "export"]);
+        match cli.command {
+            Some(Commands::Record {
+                action:
+                    RecordAction::Export {
+                        addr,
+                        output,
+                        format,
+                    },
+            }) => {
+                assert_eq!(addr, "localhost:8080");
+                assert_eq!(output, "recorded-session.json");
+                assert_eq!(format, "json");
+            }
+            _ => panic!("expected Record Export"),
+        }
+    }
+
+    #[test]
+    fn test_cli_parse_record_export_custom() {
+        let cli = Cli::parse_from([
+            "inzibat",
+            "record",
+            "export",
+            "--addr",
+            "host:9090",
+            "--output",
+            "out.json",
+            "--format",
+            "inzibat",
+        ]);
+        match cli.command {
+            Some(Commands::Record {
+                action:
+                    RecordAction::Export {
+                        addr,
+                        output,
+                        format,
+                    },
+            }) => {
+                assert_eq!(addr, "host:9090");
+                assert_eq!(output, "out.json");
+                assert_eq!(format, "inzibat");
+            }
+            _ => panic!("expected Record Export"),
+        }
+    }
+
+    #[test]
+    fn test_cli_parse_record_clear() {
+        let cli = Cli::parse_from(["inzibat", "record", "clear"]);
+        match cli.command {
+            Some(Commands::Record {
+                action: RecordAction::Clear { addr },
+            }) => {
+                assert_eq!(addr, "localhost:8080");
+            }
+            _ => panic!("expected Record Clear"),
+        }
+    }
+
+    #[test]
+    fn test_cli_parse_with_config_flag() {
+        let cli = Cli::parse_from(["inzibat", "--config", "my-config.json"]);
+        assert_eq!(cli.config, Some("my-config.json".into()));
+    }
+
+    #[test]
+    fn test_cli_parse_with_global_flag() {
+        let cli = Cli::parse_from(["inzibat", "--global"]);
+        assert!(cli.global);
+    }
+
+    #[test]
+    fn test_cli_parse_with_record_flag() {
+        let cli = Cli::parse_from(["inzibat", "--record"]);
+        assert!(cli.record);
+    }
+
+    #[test]
+    fn test_cli_parse_short_flags() {
+        let cli = Cli::parse_from(["inzibat", "-c", "cfg.yaml", "-g", "-r"]);
+        assert_eq!(cli.config, Some("cfg.yaml".into()));
+        assert!(cli.global);
+        assert!(cli.record);
+    }
+
+    #[test]
+    fn test_cli_parse_list_with_config() {
+        let cli = Cli::parse_from(["inzibat", "list", "--config", "routes.json"]);
+        match cli.command {
+            Some(Commands::List { config, global }) => {
+                assert_eq!(config, Some("routes.json".into()));
+                assert!(!global);
+            }
+            _ => panic!("expected List"),
+        }
+    }
+
+    #[test]
+    fn test_cli_parse_record_export_alias_e() {
+        let cli = Cli::parse_from(["inzibat", "record", "e"]);
+        assert!(matches!(
+            cli.command,
+            Some(Commands::Record {
+                action: RecordAction::Export { .. }
+            })
+        ));
+    }
+
+    #[test]
+    fn test_cli_parse_record_clear_alias_clr() {
+        let cli = Cli::parse_from(["inzibat", "record", "clr"]);
+        assert!(matches!(
+            cli.command,
+            Some(Commands::Record {
+                action: RecordAction::Clear { .. }
+            })
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_execute_start_no_config() {
+        let cli = Cli {
+            command: Some(Commands::Start),
+            config: Some("/tmp/nonexistent_inzibat_config_12345.json".into()),
+            global: false,
+            record: false,
+        };
+        let result = execute(cli).await;
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_list_routes_with_config() {
+        let mut f = tempfile::NamedTempFile::with_suffix(".json").unwrap();
+        std::io::Write::write_all(
+            &mut f,
+            r#"{"serverPort":8080,"routes":[{"method":"GET","path":"/test","fakeResponse":{"statusCode":200,"headers":{}}}]}"#.as_bytes(),
+        ).unwrap();
+
+        let result = list_routes(Some(f.path().to_str().unwrap()), false);
+        assert!(result.is_ok());
+    }
 }

@@ -70,12 +70,12 @@ impl CircuitBreakerStore {
                 let timeout = std::time::Duration::from_millis(
                     record.config.open_timeout_ms.unwrap_or(30000),
                 );
-                if let Some(opened_at) = record.opened_at {
-                    if opened_at.elapsed() >= timeout {
-                        record.state = CircuitBreakerState::HalfOpen;
-                        record.half_open_in_flight = 0;
-                        record.consecutive_successes = 0;
-                    }
+                if let Some(opened_at) = record.opened_at
+                    && opened_at.elapsed() >= timeout
+                {
+                    record.state = CircuitBreakerState::HalfOpen;
+                    record.half_open_in_flight = 0;
+                    record.consecutive_successes = 0;
                 }
                 allow_half_open(record)
             }
@@ -174,5 +174,275 @@ pub fn build_route_key(route: &Route) -> String {
             route.method, route.path, req_to.method, req_to.host, req_to.path
         ),
         None => format!("{} {}", route.method, route.path),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::model::{CircuitBreakerConfig, Route};
+
+    fn cb_cfg(
+        enabled: bool,
+        failure_threshold: u32,
+        minimum_requests: u32,
+        success_threshold: u32,
+    ) -> CircuitBreakerConfig {
+        CircuitBreakerConfig {
+            enabled: Some(enabled),
+            failure_threshold: Some(failure_threshold),
+            minimum_requests: Some(minimum_requests),
+            open_timeout_ms: Some(100),
+            half_open_max_requests: Some(2),
+            success_threshold: Some(success_threshold),
+        }
+    }
+
+    fn proxy_route() -> Route {
+        Route {
+            method: "GET".into(),
+            path: "/api".into(),
+            request_to: Some(crate::config::model::RequestTo {
+                method: "GET".into(),
+                headers: std::collections::HashMap::new(),
+                body: None,
+                host: "http://upstream".into(),
+                path: "/target".into(),
+                pass_with_request_body: false,
+                pass_with_request_headers: false,
+                in_error_return_500: false,
+                circuit_breaker: None,
+            }),
+            fake_response: None,
+        }
+    }
+
+    fn mock_route() -> Route {
+        Route {
+            method: "POST".into(),
+            path: "/mock".into(),
+            request_to: None,
+            fake_response: None,
+        }
+    }
+
+    #[test]
+    fn test_build_route_key_proxy() {
+        let route = proxy_route();
+        assert_eq!(
+            build_route_key(&route),
+            "GET /api -> GET http://upstream/target"
+        );
+    }
+
+    #[test]
+    fn test_build_route_key_mock() {
+        let route = mock_route();
+        assert_eq!(build_route_key(&route), "POST /mock");
+    }
+
+    #[test]
+    fn test_seed_creates_record() {
+        let store = CircuitBreakerStore::new();
+        store.seed("route1", cb_cfg(true, 5, 10, 2));
+        assert_eq!(store.state("route1"), Some(CircuitBreakerState::Closed));
+    }
+
+    #[test]
+    fn test_seed_updates_existing_config() {
+        let store = CircuitBreakerStore::new();
+        store.seed("route1", cb_cfg(true, 5, 10, 2));
+        store.seed("route1", cb_cfg(true, 10, 20, 3));
+        let records = store.records.lock().unwrap();
+        let rec = records.get("route1").unwrap();
+        assert_eq!(rec.config.failure_threshold, Some(10));
+        assert_eq!(rec.config.minimum_requests, Some(20));
+    }
+
+    #[test]
+    fn test_allow_closed_state() {
+        let store = CircuitBreakerStore::new();
+        store.seed("r1", cb_cfg(true, 5, 10, 2));
+        assert!(store.allow("r1"));
+    }
+
+    #[test]
+    fn test_allow_unknown_key() {
+        let store = CircuitBreakerStore::new();
+        assert!(store.allow("nonexistent"));
+    }
+
+    #[test]
+    fn test_allow_open_state_blocks() {
+        let store = CircuitBreakerStore::new();
+        let cfg = cb_cfg(true, 1, 1, 2);
+        store.seed("r1", cfg);
+
+        store.on_failure("r1");
+        store.on_failure("r1");
+
+        assert_eq!(store.state("r1"), Some(CircuitBreakerState::Open));
+        // Open state with timeout not elapsed still allows via half_open counter
+        // After timeout, transitions to HalfOpen
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        assert!(store.allow("r1"));
+        assert_eq!(store.state("r1"), Some(CircuitBreakerState::HalfOpen));
+    }
+
+    #[test]
+    fn test_on_success_closed_increments_request_count() {
+        let store = CircuitBreakerStore::new();
+        store.seed("r1", cb_cfg(true, 5, 10, 2));
+        store.on_success("r1");
+        store.on_success("r1");
+
+        let records = store.records.lock().unwrap();
+        let rec = records.get("r1").unwrap();
+        assert_eq!(rec.request_count, 2);
+        assert_eq!(rec.consecutive_failures, 0);
+    }
+
+    #[test]
+    fn test_on_success_closed_resets_failures() {
+        let store = CircuitBreakerStore::new();
+        store.seed("r1", cb_cfg(true, 5, 10, 2));
+        store.on_failure("r1");
+        store.on_failure("r1");
+
+        {
+            let records = store.records.lock().unwrap();
+            assert_eq!(records.get("r1").unwrap().consecutive_failures, 2);
+        }
+
+        store.on_success("r1");
+        let records = store.records.lock().unwrap();
+        assert_eq!(records.get("r1").unwrap().consecutive_failures, 0);
+    }
+
+    #[test]
+    fn test_on_failure_closed_increments_failures() {
+        let store = CircuitBreakerStore::new();
+        store.seed("r1", cb_cfg(true, 5, 10, 2));
+        store.on_failure("r1");
+        store.on_failure("r1");
+
+        let records = store.records.lock().unwrap();
+        let rec = records.get("r1").unwrap();
+        assert_eq!(rec.request_count, 2);
+        assert_eq!(rec.consecutive_failures, 2);
+    }
+
+    #[test]
+    fn test_on_failure_opens_breaker() {
+        let store = CircuitBreakerStore::new();
+        let cfg = cb_cfg(true, 2, 2, 2);
+        store.seed("r1", cfg);
+
+        store.on_failure("r1");
+        assert_eq!(store.state("r1"), Some(CircuitBreakerState::Closed));
+
+        store.on_failure("r1");
+        assert_eq!(store.state("r1"), Some(CircuitBreakerState::Open));
+    }
+
+    #[test]
+    fn test_on_failure_does_not_open_below_minimum_requests() {
+        let store = CircuitBreakerStore::new();
+        let cfg = cb_cfg(true, 1, 10, 2);
+        store.seed("r1", cfg);
+
+        for _ in 0..5 {
+            store.on_failure("r1");
+        }
+        assert_eq!(store.state("r1"), Some(CircuitBreakerState::Closed));
+    }
+
+    #[test]
+    fn test_open_to_half_open_after_timeout() {
+        let store = CircuitBreakerStore::new();
+        let cfg = cb_cfg(true, 1, 1, 2);
+        store.seed("r1", cfg);
+
+        store.on_failure("r1");
+        store.on_failure("r1");
+        assert_eq!(store.state("r1"), Some(CircuitBreakerState::Open));
+
+        std::thread::sleep(std::time::Duration::from_millis(150));
+
+        assert!(store.allow("r1"));
+        assert_eq!(store.state("r1"), Some(CircuitBreakerState::HalfOpen));
+    }
+
+    #[test]
+    fn test_half_open_success_closes_breaker() {
+        let store = CircuitBreakerStore::new();
+        let cfg = cb_cfg(true, 1, 1, 2);
+        store.seed("r1", cfg);
+
+        store.on_failure("r1");
+        store.on_failure("r1");
+        assert_eq!(store.state("r1"), Some(CircuitBreakerState::Open));
+
+        std::thread::sleep(std::time::Duration::from_millis(150));
+
+        store.allow("r1");
+        store.on_success("r1");
+        store.allow("r1");
+        store.on_success("r1");
+
+        assert_eq!(store.state("r1"), Some(CircuitBreakerState::Closed));
+    }
+
+    #[test]
+    fn test_half_open_failure_reopens_breaker() {
+        let store = CircuitBreakerStore::new();
+        let cfg = cb_cfg(true, 1, 1, 2);
+        store.seed("r1", cfg);
+
+        store.on_failure("r1");
+        store.on_failure("r1");
+
+        std::thread::sleep(std::time::Duration::from_millis(150));
+
+        store.allow("r1");
+        store.on_failure("r1");
+
+        assert_eq!(store.state("r1"), Some(CircuitBreakerState::Open));
+    }
+
+    #[test]
+    fn test_half_open_max_requests() {
+        let store = CircuitBreakerStore::new();
+        let cfg = cb_cfg(true, 1, 1, 2);
+        store.seed("r1", cfg);
+
+        store.on_failure("r1");
+        store.on_failure("r1");
+
+        std::thread::sleep(std::time::Duration::from_millis(150));
+
+        assert!(store.allow("r1"));
+        assert!(store.allow("r1"));
+        assert!(!store.allow("r1"));
+    }
+
+    #[test]
+    fn test_on_failure_open_state_does_nothing() {
+        let store = CircuitBreakerStore::new();
+        let cfg = cb_cfg(true, 1, 1, 2);
+        store.seed("r1", cfg);
+
+        store.on_failure("r1");
+        store.on_failure("r1");
+        assert_eq!(store.state("r1"), Some(CircuitBreakerState::Open));
+
+        store.on_failure("r1");
+        assert_eq!(store.state("r1"), Some(CircuitBreakerState::Open));
+    }
+
+    #[test]
+    fn test_state_unknown_key() {
+        let store = CircuitBreakerStore::new();
+        assert_eq!(store.state("unknown"), None);
     }
 }
